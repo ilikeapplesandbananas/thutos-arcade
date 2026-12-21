@@ -32,9 +32,13 @@
       this.dragOffset = { x: 0, y: 0 };
 
       Words.load().then(() => {
+        if (!this._alive) return;
         this.completedRounds = 0;
         const first = (this.opts && this.opts.firstTurn != null) ? this.opts.firstTurn : 0;
         this.startRound(first);
+      }).catch(err => {
+        console.error('[Word Bites]', err);
+        if (this._alive) this.status('Dictionary failed to load');
       });
     }
 
@@ -487,48 +491,61 @@
     }
 
     endRound() {
-      Sound.lose();
       this.banner("TIME'S UP!", { color: '#ff5d6c', dur: 1.5 });
 
       this.wait(1600, () => {
-        this.completedRounds = (this.completedRounds || 0) + 1;
-        if (this.completedRounds === 1) {
-          const nextPlayer = 1 - this.round;
-          if (this.mode === 'local') {
-            this.handoff(nextPlayer, `Pass to ${this.playerName(nextPlayer)}`, `${this.playerName(this.round)} scored ${this.scores[this.round]} pts. Beat it!`)
-              .then(() => this.startRound(nextPlayer));
+        try {
+          this.completedRounds = (this.completedRounds || 0) + 1;
+          if (this.completedRounds === 1) {
+            const nextPlayer = 1 - this.round;
+            if (this.mode === 'local') {
+              this.handoff(nextPlayer, `Pass to ${this.playerName(nextPlayer)}`, `${this.playerName(this.round)} scored ${this.scores[this.round]} pts. Beat it!`)
+                .then(() => this.startRound(nextPlayer));
+            } else {
+              this.startRound(nextPlayer);
+            }
           } else {
-            this.startRound(nextPlayer);
+            // Resolve match
+            const s0 = this.scores[0];
+            const s1 = this.scores[1];
+            const winner = s0 > s1 ? 0 : s1 > s0 ? 1 : -1;
+
+            const scoreFn = (len) => (Words.bitesScore ? Words.bitesScore(len) : Words.huntScore(len));
+
+            // Word breakdown data
+            const allFormations = this.findWordFormations();
+            const p0List = Array.from(this.foundWords[0]).map(w => ({ word: w, pts: scoreFn(w.length) }))
+              .sort((a, b) => b.pts - a.pts || a.word.localeCompare(b.word));
+            const p1List = Array.from(this.foundWords[1]).map(w => ({ word: w, pts: scoreFn(w.length) }))
+              .sort((a, b) => b.pts - a.pts || a.word.localeCompare(b.word));
+
+            const uniquePossible = Array.from(new Set(allFormations.map(f => f.word)));
+            const missedList = uniquePossible
+              .filter(w => !this.foundWords[0].has(w) && !this.foundWords[1].has(w))
+              .map(w => ({ word: w, pts: scoreFn(w.length) }))
+              .sort((a, b) => b.pts - a.pts || a.word.localeCompare(b.word))
+              .slice(0, 50);
+
+            this.finish({
+              winner,
+              title: winner === -1 ? 'Draw!' : `${this.playerName(winner)} wins!`,
+              text: `${this.playerName(0)}: ${s0} pts (${p0List.length} words) · ${this.playerName(1)}: ${s1} pts (${p1List.length} words)`,
+              words: {
+                p0: p0List,
+                p1: p1List,
+                missed: missedList
+              }
+            });
           }
-        } else {
-          // Resolve match
+        } catch (err) {
+          console.error('Word Bites finish error:', err);
           const s0 = this.scores[0];
           const s1 = this.scores[1];
           const winner = s0 > s1 ? 0 : s1 > s0 ? 1 : -1;
-
-          // Word breakdown data
-          const allFormations = this.findWordFormations();
-          const p0List = Array.from(this.foundWords[0]).map(w => ({ word: w, pts: Words.bitesScore(w.length) }))
-            .sort((a, b) => b.pts - a.pts || a.word.localeCompare(b.word));
-          const p1List = Array.from(this.foundWords[1]).map(w => ({ word: w, pts: Words.bitesScore(w.length) }))
-            .sort((a, b) => b.pts - a.pts || a.word.localeCompare(b.word));
-
-          const uniquePossible = Array.from(new Set(allFormations.map(f => f.word)));
-          const missedList = uniquePossible
-            .filter(w => !this.foundWords[0].has(w) && !this.foundWords[1].has(w))
-            .map(w => ({ word: w, pts: Words.bitesScore(w.length) }))
-            .sort((a, b) => b.pts - a.pts || a.word.localeCompare(b.word))
-            .slice(0, 50);
-
           this.finish({
             winner,
             title: winner === -1 ? 'Draw!' : `${this.playerName(winner)} wins!`,
-            text: `${this.playerName(0)}: ${s0} pts (${p0List.length} words) · ${this.playerName(1)}: ${s1} pts (${p1List.length} words)`,
-            words: {
-              p0: p0List,
-              p1: p1List,
-              missed: missedList
-            }
+            text: `${this.playerName(0)}: ${s0} pts · ${this.playerName(1)}: ${s1} pts`
           });
         }
       });

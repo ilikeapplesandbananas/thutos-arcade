@@ -39,9 +39,13 @@
       this.floatingWords = [];
 
       Words.load().then(() => {
+        if (!this._alive) return;
         this.completedRounds = 0;
         const first = (this.opts && this.opts.firstTurn != null) ? this.opts.firstTurn : 0;
         this.startRound(first);
+      }).catch(err => {
+        console.error('[Word Hunt]', err);
+        if (this._alive) this.status('Dictionary failed to load');
       });
     }
 

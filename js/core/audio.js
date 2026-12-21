@@ -1,45 +1,68 @@
 /* Tiny synthesized sound kit (Web Audio, no files) */
 (function (A) {
   let ctx = null, master = null;
-  let muted = localStorage.getItem('arcade.muted') === '1';
+  let muted = false;
+  try { muted = localStorage.getItem('arcade.muted') === '1'; } catch (_) {}
+  const clampVol = v => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0.1;
+    return Math.max(0.0001, Math.min(1, n));
+  };
+  const clampFreq = f => {
+    const n = Number(f);
+    if (!Number.isFinite(n)) return 440;
+    return Math.max(20, Math.min(20000, n));
+  };
   const ensure = () => {
     if (muted) return null;
     if (!ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      ctx = new AC();
-      master = ctx.createGain(); master.gain.value = .55; master.connect(ctx.destination);
+      try {
+        ctx = new AC();
+        master = ctx.createGain(); master.gain.value = .55; master.connect(ctx.destination);
+      } catch (_) { return null; }
     }
-    if (ctx.state === 'suspended') ctx.resume();
+    if (ctx.state === 'suspended') {
+      const res = ctx.resume();
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    }
     return ctx;
   };
   const tone = (freq, dur, opt = {}) => {
     const c = ensure(); if (!c) return;
-    const t = c.currentTime + (opt.delay || 0);
+    const t = c.currentTime + Math.max(0, opt.delay || 0);
+    const d = Math.max(0.01, dur || 0.05);
     const o = c.createOscillator(), g = c.createGain();
     o.type = opt.type || 'sine';
-    o.frequency.setValueAtTime(freq, t);
-    if (opt.to) o.frequency.exponentialRampToValueAtTime(opt.to, t + dur);
+    o.frequency.setValueAtTime(clampFreq(freq), t);
+    if (opt.to) o.frequency.exponentialRampToValueAtTime(clampFreq(opt.to), t + d);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(opt.vol || .3, t + (opt.attack || .005));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + .05);
+    g.gain.exponentialRampToValueAtTime(clampVol(opt.vol ?? .3), t + Math.min(d * 0.5, opt.attack || .005));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t + d + .05);
   };
   let noiseBuf = null;
   const noise = (dur, opt = {}) => {
     const c = ensure(); if (!c) return;
     if (!noiseBuf) { noiseBuf = c.createBuffer(1, c.sampleRate, c.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
-    const t = c.currentTime + (opt.delay || 0);
+    const t = c.currentTime + Math.max(0, opt.delay || 0);
+    const d = Math.max(0.01, dur || 0.05);
     const s = c.createBufferSource(); s.buffer = noiseBuf;
-    const f = c.createBiquadFilter(); f.type = opt.filter || 'bandpass'; f.frequency.value = opt.freq || 1200; f.Q.value = opt.q || 1;
+    const f = c.createBiquadFilter(); f.type = opt.filter || 'bandpass'; f.frequency.value = clampFreq(opt.freq || 1200); f.Q.value = Math.max(0.001, opt.q || 1);
     const g = c.createGain();
-    g.gain.setValueAtTime(opt.vol || .3, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + dur + .05);
+    g.gain.setValueAtTime(clampVol(opt.vol ?? .3), t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + d + .05);
   };
   const S = {
     get muted() { return muted; },
-    toggle() { muted = !muted; localStorage.setItem('arcade.muted', muted ? '1' : '0'); if (!muted) ensure(); return muted; },
+    toggle() {
+      muted = !muted;
+      try { localStorage.setItem('arcade.muted', muted ? '1' : '0'); } catch (_) {}
+      if (!muted) ensure();
+      return muted;
+    },
     unlock: ensure,
     click: () => tone(900, .05, { type: 'triangle', vol: .12 }),
     tap: () => tone(620, .06, { type: 'sine', vol: .18 }),

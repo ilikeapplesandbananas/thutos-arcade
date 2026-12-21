@@ -28,11 +28,13 @@
     start() {
       const c = this.canvas = document.createElement('canvas');
       this.ctx = c.getContext('2d');
+      if (!this.ctx) throw new Error('Canvas 2D unavailable');
       this.stage.appendChild(c);
       this._onDown = e => this._pointer(e, 'down');
       this._onMove = e => this._pointer(e, 'move');
       this._onUp = e => this._pointer(e, 'up');
       this._onKey = e => { if (!this.paused && !this.over && this.onKey) this.onKey(e); };
+      this._onCtx = e => e.preventDefault();
       c.addEventListener('pointerdown', this._onDown);
       c.addEventListener('pointermove', this._onMove);
       c.addEventListener('pointerup', this._onUp);
@@ -44,7 +46,7 @@
       };
       window.addEventListener('pointerup', this._onWinUp);
       window.addEventListener('pointercancel', this._onWinUp);
-      c.addEventListener('contextmenu', e => e.preventDefault());
+      c.addEventListener('contextmenu', this._onCtx);
       window.addEventListener('keydown', this._onKey);
       this._ro = new ResizeObserver(() => this.resize());
       this._ro.observe(this.stage);
@@ -59,6 +61,7 @@
 
     destroy() {
       this._alive = false;
+      this._pid = null;
       cancelAnimationFrame(this._raf);
       this._timers.forEach(id => clearTimeout(id));
       this._timers.clear();
@@ -66,7 +69,14 @@
       window.removeEventListener('keydown', this._onKey);
       window.removeEventListener('pointerup', this._onWinUp);
       window.removeEventListener('pointercancel', this._onWinUp);
-      if (this.canvas) this.canvas.remove();
+      if (this.canvas) {
+        this.canvas.removeEventListener('pointerdown', this._onDown);
+        this.canvas.removeEventListener('pointermove', this._onMove);
+        this.canvas.removeEventListener('pointerup', this._onUp);
+        this.canvas.removeEventListener('pointercancel', this._onUp);
+        this.canvas.removeEventListener('contextmenu', this._onCtx);
+        this.canvas.remove();
+      }
       if (this.cleanup) this.cleanup();
     }
 
@@ -117,7 +127,8 @@
     /* ---------- input ---------- */
     toWorld(e) {
       const r = this.canvas.getBoundingClientRect();
-      return { x: (e.clientX - r.left - this.ox) / this.scale, y: (e.clientY - r.top - this.oy) / this.scale, t: performance.now() };
+      const s = this.scale > 0 ? this.scale : 1;
+      return { x: (e.clientX - r.left - this.ox) / s, y: (e.clientY - r.top - this.oy) / s, t: performance.now() };
     }
     _pointer(e, kind) {
       if (kind === 'down') {
@@ -170,6 +181,7 @@
     async handoff(player, title, text) {
       this.paused = true;
       await this.ui.handoff(player, title, text);
+      if (!this._alive) return;
       this.paused = false;
       this._last = performance.now();
     }
@@ -180,7 +192,7 @@
       const humanWon = this.mode === 'cpu' ? result.winner === 0 : result.winner >= 0;
       if (humanWon) { A.Sound.win(); this.fx.burst(this.W / 2, this.H * .35, 90, { colors: U.CONFETTI, speed: 420, gravity: 420, life: 2.2, shape: 'rect', size: 6 }); }
       else A.Sound.lose();
-      this.wait(1400, () => this.ui.end(result));
+      this.wait(1400, () => { if (this._alive) this.ui.end(result); });
     }
 
     /* default backdrop: fill whole canvas */

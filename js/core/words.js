@@ -23,7 +23,7 @@
     'tea','snack','fit','fits','mood','icon','fire','bet','clap','claps','roast','roasts','dunk','dunks',
     'gamer','gaming','arcade','cpu','ai','fan','fans','sub','subs','repost','post','posts','dm','tag','tags',
     'live','feed','feeds','stream','streams','reels','clip','clips','lol','omg','wow','yay','oof','oofs',
-    'yeet','yeets','tweet','tweets','selfie','selfies','emoji','emojis','wifi','router','glitch','glitches',
+    'yeet','yeets','tweet','tweets','selfie','selfies','emoji','emojis','router','glitch','glitches',
     'noob','noobs','mod','mods','ping','pings','buff','buffs','nerf','nerfs','loot','looted','spawn','spawns',
     // Everyday slang, colloquialisms, and adult vocabulary
     'damn','damns','damned','damning','hell','hells','ass','asses','bitch','bitches','bitching',
@@ -64,7 +64,7 @@
       loading = new Promise((res, rej) => {
         if (W.ready) return res();
         const s = document.createElement('script');
-        s.src = 'data/words.js';
+        s.src = (typeof window !== 'undefined' && window.ArcadeDictionaryURL) || 'data/words.js';
         s.onload = () => (this.ready ? res() : rej(new Error('Dictionary failed')));
         s.onerror = () => { loading = null; rej(new Error('Dictionary failed to load')); };
         document.head.appendChild(s);
@@ -73,13 +73,14 @@
     },
 
     isWord(w, minLen = 3) {
-      if (!w || w.length < minLen) return false;
+      if (typeof w !== 'string' || w.length < minLen) return false;
       return this.set.has(w.toLowerCase());
     },
 
     /* Fast O(1) prefix check using precomputed sets + binary search for 5+ letter prefixes */
     hasPrefix(p) {
       if (!p) return true;
+      if (typeof p !== 'string') return false;
       p = p.toLowerCase();
       if (p.length <= 4) return this.prefixSet.has(p);
 
@@ -98,6 +99,10 @@
       if (len === 2) return 100;
       const t = { 3: 100, 4: 400, 5: 800, 6: 1400, 7: 1800, 8: 2200 };
       return len >= 9 ? 2200 + (len - 8) * 400 : (t[len] || 0);
+    },
+
+    bitesScore(len) {
+      return this.huntScore(len);
     },
 
     /* GamePigeon Anagrams scoring */

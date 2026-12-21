@@ -41,10 +41,14 @@
       this.validWords = [];
 
       Words.load().then(() => {
+        if (!this._alive) return;
         this.validWords = Words.wordsFromLetters(this.bankLetters, 3);
         this.completedRounds = 0;
         const first = (this.opts && this.opts.firstTurn != null) ? this.opts.firstTurn : 0;
         this.startRound(first);
+      }).catch(err => {
+        console.error('[Anagrams]', err);
+        if (this._alive) this.status('Dictionary failed to load');
       });
     }
 

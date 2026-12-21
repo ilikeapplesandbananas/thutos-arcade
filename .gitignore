@@ -1,4 +1,13 @@
-﻿# OS metadata
+﻿# Dependencies
+node_modules/
+dist/
+
+# Environment & secrets
+.env
+.env.*
+*.local
+
+# OS metadata
 .DS_Store
 Thumbs.db
 desktop.ini
@@ -8,4 +17,5 @@ desktop.ini
 .idea/
 
 # Logs
+*.log
 *.log_build/

@@ -62,6 +62,14 @@
       this.scratch = false;
       this.isBreakShot = true;
 
+      // Cue ball spin / English (GamePigeon style)
+      this.cueSpin = { x: 0, y: 0 };
+      this.activeSpin = { x: 0, y: 0 };
+      this.spinModalOpen = false;
+      this.draggingSpin = false;
+      this.draggingCueBall = false;
+      this.spinWidget = { x: this.tx + this.tw - 22, y: this.ty - 40, r: 21 };
+
       this.rackBalls();
       this.hud({
         p0sub: this.variant === '8ball' ? 'Open table' : 'Hit lowest ball',
@@ -182,39 +190,122 @@
     }
 
     /* ---------- Input handlers ---------- */
-    onDown(p) {
-      if (this.moving || this.over) return;
-      if (this.cpuTurn) return;
+    updateSpin(dx, dy, maxDist) {
+      let nx = dx / maxDist;
+      let ny = -dy / maxDist; // up is positive topspin
+      const len = Math.hypot(nx, ny);
+      if (len > 1) {
+        nx /= len;
+        ny /= len;
+      }
+      this.cueSpin.x = Math.round(nx * 100) / 100;
+      this.cueSpin.y = Math.round(ny * 100) / 100;
+    }
 
-      // Ball in hand placement
+    onDown(p) {
+      if (this.over || this.cpuTurn) return;
+
+      // 1. If Spin Modal is open, handle its buttons and strike point drag
+      if (this.spinModalOpen) {
+        const cx = this.W / 2;
+        const cy = 350;
+        const modalR = 75;
+
+        // Reset button: [cx - 110, cy + 95, 100, 36]
+        if (p.x >= cx - 110 && p.x <= cx - 10 && p.y >= cy + 95 && p.y <= cy + 131) {
+          this.cueSpin.x = 0;
+          this.cueSpin.y = 0;
+          Sound.tap();
+          return;
+        }
+
+        // Done button: [cx + 10, cy + 95, 100, 36]
+        if (p.x >= cx + 10 && p.x <= cx + 110 && p.y >= cy + 95 && p.y <= cy + 131) {
+          this.spinModalOpen = false;
+          Sound.click();
+          return;
+        }
+
+        // Inside large cue ball
+        const d = Math.hypot(p.x - cx, p.y - cy);
+        if (d <= modalR + 12) {
+          this.draggingSpin = true;
+          this.updateSpin(p.x - cx, p.y - cy, modalR * 0.75);
+          Sound.tap();
+          return;
+        }
+
+        // Tapping outside card closes modal
+        this.spinModalOpen = false;
+        Sound.click();
+        return;
+      }
+
+      if (this.moving) return;
+
+      // 2. Check tap on Mini Spin Widget (top right)
+      const sw = this.spinWidget;
+      if (Math.hypot(p.x - sw.x, p.y - sw.y) <= sw.r + 8) {
+        this.spinModalOpen = true;
+        Sound.tap();
+        return;
+      }
+
+      // 3. Ball-in-hand placement or drag
       if (this.ballInHand) {
+        // If clicking near cue ball, start dragging it
+        if (Math.hypot(p.x - this.cueBall.x, p.y - this.cueBall.y) < this.r * 3.0) {
+          this.draggingCueBall = true;
+          return;
+        }
+        // Direct tap on table to place cue ball
         if (p.x >= this.minX && p.x <= this.maxX && p.y >= this.minY && p.y <= this.maxY) {
-          // Check collision with other balls
           const overlap = this.balls.some(b => !b.sunk && b.id !== 0 && U.dist(p.x, p.y, b.x, b.y) < this.r * 2.2);
           if (!overlap) {
             this.resetCueBall(p.x, p.y);
-            this.ballInHand = false;
-            this.status(`${this.playerName(this.turn)}: Ball placed. Aim and shoot!`);
+            this.draggingCueBall = true;
             Sound.tap();
           }
         }
         return;
       }
 
-      // Left power slider hit (x: 5 to 58)
-      if (p.x < 58) {
+      // 4. Left power slider hit (x: 5 to 58, y within table bounds)
+      if (p.x < 58 && p.y >= this.ty + 20 && p.y <= this.ty + this.th) {
         this.draggingPower = true;
         this.updatePower(p.y);
         return;
       }
 
-      // Touching anywhere else on the table freely aims the stick without triggering the pull bar!
+      // 5. Touching anywhere else on the table freely aims the stick
       this.draggingAim = true;
       this.updateAim(p);
     }
 
     onMove(p) {
+      if (this.spinModalOpen) {
+        if (this.draggingSpin) {
+          const cx = this.W / 2;
+          const cy = 350;
+          const modalR = 75;
+          this.updateSpin(p.x - cx, p.y - cy, modalR * 0.75);
+        }
+        return;
+      }
+
       if (this.moving || this.over || this.cpuTurn) return;
+
+      if (this.ballInHand && this.draggingCueBall) {
+        const clampedX = U.clamp(p.x, this.minX, this.maxX);
+        const clampedY = U.clamp(p.y, this.minY, this.maxY);
+        const overlap = this.balls.some(b => !b.sunk && b.id !== 0 && U.dist(clampedX, clampedY, b.x, b.y) < this.r * 2.2);
+        if (!overlap) {
+          this.cueBall.x = clampedX;
+          this.cueBall.y = clampedY;
+        }
+        return;
+      }
+
       if (this.draggingPower) {
         this.updatePower(p.y);
       } else if (this.draggingAim) {
@@ -223,6 +314,19 @@
     }
 
     onUp() {
+      if (this.spinModalOpen) {
+        this.draggingSpin = false;
+        return;
+      }
+
+      if (this.ballInHand && this.draggingCueBall) {
+        this.draggingCueBall = false;
+        this.ballInHand = false;
+        this.status(`${this.playerName(this.turn)}: Ball placed. Aim and shoot!`);
+        Sound.tap();
+        return;
+      }
+
       if (this.draggingPower && this.power > 0.05) {
         this.shoot(this.power);
       }
@@ -252,6 +356,7 @@
       this.firstContact = null;
       this.pocketedThisShot = [];
       this.scratch = false;
+      this.activeSpin = { x: this.cueSpin.x, y: this.cueSpin.y };
 
       // Snapshot pre-shot state for accurate foul rules and group detection
       this._lowestBeforeShot = this.lowestBallOnTable();
@@ -271,7 +376,7 @@
     /* ---------- Physics Loop ---------- */
     update(dt) {
       // CPU Watchdog: ensures CPU never freezes
-      if (this.cpuTurn && !this.moving && !this.over && !this.ballInHand) {
+      if (this.cpuTurn && !this.moving && !this.over) {
         this.cpuIdleTimer = (this.cpuIdleTimer || 0) + dt;
         if (this.cpuIdleTimer > 1.8) {
           this.cpuIdleTimer = 0;
@@ -285,6 +390,26 @@
 
       const subSteps = 8;
       const sdt = dt / subSteps;
+
+      const ym = this.ty + this.th / 2;
+      const cornerGap = 36;
+      const sideGap = 24;
+
+      // 12 cushion mouth knuckle points
+      const knuckles = [
+        { x: this.tx + cornerGap, y: this.minY },
+        { x: this.tx + this.tw - cornerGap, y: this.minY },
+        { x: this.tx + cornerGap, y: this.maxY },
+        { x: this.tx + this.tw - cornerGap, y: this.maxY },
+        { x: this.minX, y: this.ty + cornerGap },
+        { x: this.minX, y: ym - sideGap },
+        { x: this.minX, y: ym + sideGap },
+        { x: this.minX, y: this.ty + this.th - cornerGap },
+        { x: this.maxX, y: this.ty + cornerGap },
+        { x: this.maxX, y: ym - sideGap },
+        { x: this.maxX, y: ym + sideGap },
+        { x: this.maxX, y: this.ty + this.th - cornerGap }
+      ];
 
       for (let s = 0; s < subSteps; s++) {
         // Integrate position & cushion bounce
@@ -310,9 +435,14 @@
             b.rollDir = Math.atan2(b.vy, b.vx);
           }
 
-          // Check pocket drops (only falls when entering pocket aperture cleanly)
+          // Check pocket drops & funnel suction
           for (const p of this.pockets) {
             const dist = U.dist(b.x, b.y, p.x, p.y);
+            if (dist < p.r * 1.15) {
+              const pull = (1 - dist / (p.r * 1.15)) * 180 * sdt;
+              b.vx += ((p.x - b.x) / (dist || 1)) * pull;
+              b.vy += ((p.y - b.y) / (dist || 1)) * pull;
+            }
             if (dist < p.r * 1.05) {
               if (!b.sinking && !b.sunk) {
                 this.pocketBall(b, p);
@@ -323,27 +453,82 @@
           if (b.sunk || b.sinking) continue;
 
           // Cushion bounds with open gaps at all 6 pocket mouths
-          const ym = this.ty + this.th / 2;
-          const cornerGap = 36;
-          const sideGap = 24;
-
           const inTopCushionX = b.x >= this.tx + cornerGap && b.x <= this.tx + this.tw - cornerGap;
           const inBtmCushionX = b.x >= this.tx + cornerGap && b.x <= this.tx + this.tw - cornerGap;
           const inSideCushionY = (b.y >= this.ty + cornerGap && b.y <= ym - sideGap) || (b.y >= ym + sideGap && b.y <= this.ty + this.th - cornerGap);
 
           let hitRail = false;
           if (inSideCushionY) {
-            if (b.x < this.minX) { b.x = this.minX; b.vx = -b.vx * 0.82; hitRail = true; }
-            if (b.x > this.maxX) { b.x = this.maxX; b.vx = -b.vx * 0.82; hitRail = true; }
+            if (b.x < this.minX && b.vx < 0) {
+              b.x = this.minX;
+              b.vx = -b.vx * 0.82;
+              hitRail = true;
+              if (b.id === 0 && this.activeSpin && this.activeSpin.x !== 0) {
+                b.vy -= this.activeSpin.x * Math.abs(b.vx) * 0.45;
+                this.activeSpin.x *= 0.55;
+              }
+            }
+            if (b.x > this.maxX && b.vx > 0) {
+              b.x = this.maxX;
+              b.vx = -b.vx * 0.82;
+              hitRail = true;
+              if (b.id === 0 && this.activeSpin && this.activeSpin.x !== 0) {
+                b.vy += this.activeSpin.x * Math.abs(b.vx) * 0.45;
+                this.activeSpin.x *= 0.55;
+              }
+            }
           }
-          if (inTopCushionX && b.y < this.minY) {
-            b.y = this.minY; b.vy = -b.vy * 0.82; hitRail = true;
+          if (inTopCushionX && b.y < this.minY && b.vy < 0) {
+            b.y = this.minY;
+            b.vy = -b.vy * 0.82;
+            hitRail = true;
+            if (b.id === 0 && this.activeSpin && this.activeSpin.x !== 0) {
+              b.vx += this.activeSpin.x * Math.abs(b.vy) * 0.45;
+              this.activeSpin.x *= 0.55;
+            }
           }
-          if (inBtmCushionX && b.y > this.maxY) {
-            b.y = this.maxY; b.vy = -b.vy * 0.82; hitRail = true;
+          if (inBtmCushionX && b.y > this.maxY && b.vy > 0) {
+            b.y = this.maxY;
+            b.vy = -b.vy * 0.82;
+            hitRail = true;
+            if (b.id === 0 && this.activeSpin && this.activeSpin.x !== 0) {
+              b.vx += this.activeSpin.x * Math.abs(b.vy) * 0.45;
+              this.activeSpin.x *= 0.55;
+            }
           }
+
+          // Knuckle mouth corner bumper reflections
+          for (const k of knuckles) {
+            const kdx = b.x - k.x;
+            const kdy = b.y - k.y;
+            const kdist = Math.hypot(kdx, kdy);
+            const kmin = b.r || this.r;
+            if (kdist > 0 && kdist < kmin) {
+              const knx = kdx / kdist;
+              const kny = kdy / kdist;
+              b.x = k.x + knx * kmin;
+              b.y = k.y + kny * kmin;
+              const kdot = b.vx * knx + b.vy * kny;
+              if (kdot < 0) {
+                b.vx -= 1.82 * kdot * knx;
+                b.vy -= 1.82 * kdot * kny;
+                hitRail = true;
+              }
+            }
+          }
+
+          // Absolute hard safety table bounds: under NO circumstances does a ball escape table
+          const minSafeX = this.tx + 7;
+          const maxSafeX = this.tx + this.tw - 7;
+          const minSafeY = this.ty + 7;
+          const maxSafeY = this.ty + this.th - 7;
+          if (b.x < minSafeX) { b.x = minSafeX; b.vx = Math.abs(b.vx) * 0.6; hitRail = true; }
+          if (b.x > maxSafeX) { b.x = maxSafeX; b.vx = -Math.abs(b.vx) * 0.6; hitRail = true; }
+          if (b.y < minSafeY) { b.y = minSafeY; b.vy = Math.abs(b.vy) * 0.6; hitRail = true; }
+          if (b.y > maxSafeY) { b.y = maxSafeY; b.vy = -Math.abs(b.vy) * 0.6; hitRail = true; }
+
           if (hitRail && Math.hypot(b.vx, b.vy) > 30) {
-            Sound.thud(Math.hypot(b.vx, b.vy) / 600);
+            Sound.thud(Math.min(1, Math.hypot(b.vx, b.vy) / 600));
           }
         }
 
@@ -353,12 +538,15 @@
           for (let j = i + 1; j < active.length; j++) {
             const b1 = active[i];
             const b2 = active[j];
-            const dx = b2.x - b1.x;
-            const dy = b2.y - b1.y;
-            const dist = Math.hypot(dx, dy);
+            let dx = b2.x - b1.x;
+            let dy = b2.y - b1.y;
+            let dist = Math.hypot(dx, dy);
             const minDist = (b1.r || this.r) + (b2.r || this.r);
 
-            if (dist > 0 && dist < minDist) {
+            if (dist < minDist) {
+              if (dist <= 0.0001) {
+                dx = 0.1; dy = 0.1; dist = 0.1414;
+              }
               const nx = dx / dist;
               const ny = dy / dist;
               const overlap = minDist - dist;
@@ -378,11 +566,47 @@
               b2.vx += p * nx * 0.96;
               b2.vy += p * ny * 0.96;
 
-              if (b1.id === 0 && !this.firstContact) this.firstContact = b2;
-              if (b2.id === 0 && !this.firstContact) this.firstContact = b1;
+              const isCueHit = (b1.id === 0 || b2.id === 0);
+              if (isCueHit && !this.firstContact) {
+                this.firstContact = b1.id === 0 ? b2 : b1;
+              }
+
+              // Apply cue ball English / Topspin / Backspin on contact
+              if (isCueHit && this.activeSpin) {
+                const cue = b1.id === 0 ? b1 : b2;
+                const spd = Math.hypot(cue.vx, cue.vy);
+                const aimDirX = Math.cos(this.aimAngle);
+                const aimDirY = Math.sin(this.aimAngle);
+
+                // Topspin (follow through)
+                if (this.activeSpin.y > 0.05) {
+                  const follow = this.activeSpin.y * Math.max(spd, 160) * 0.44;
+                  cue.vx += aimDirX * follow;
+                  cue.vy += aimDirY * follow;
+                }
+                // Backspin (draw / screw-back)
+                else if (this.activeSpin.y < -0.05) {
+                  const draw = Math.abs(this.activeSpin.y) * Math.max(spd, 200) * 0.58;
+                  cue.vx -= aimDirX * draw;
+                  cue.vy -= aimDirY * draw;
+                }
+
+                // Side spin (English) deflection impulse
+                if (Math.abs(this.activeSpin.x) > 0.05) {
+                  const perpX = -aimDirY;
+                  const perpY = aimDirX;
+                  const english = this.activeSpin.x * Math.max(spd, 150) * 0.22;
+                  cue.vx += perpX * english;
+                  cue.vy += perpY * english;
+                }
+
+                // Dissipate spin after contact
+                this.activeSpin.y *= 0.18;
+                this.activeSpin.x *= 0.55;
+              }
 
               const relSpeed = Math.hypot(kx, ky);
-              if (relSpeed > 25) Sound.clack(relSpeed / 500);
+              if (relSpeed > 25) Sound.clack(Math.min(1, relSpeed / 500));
             }
           }
         }
@@ -468,7 +692,7 @@
             this.banner('8-BALL SPOTTED!', { color: '#ffd166' });
           } else {
             const hadOwnRemaining = this._ownRemainingBeforeShot > 0;
-            if (hadOwnRemaining || this.scratch || !this.groups[p]) {
+            if (hadOwnRemaining || this.scratch || !this._groupsBeforeShot[p]) {
               this.finish({
                 winner: opp,
                 title: `${this.playerName(opp)} wins!`,
@@ -485,7 +709,7 @@
           }
         }
 
-        // Scratch handling
+        // Scratch handling: table remains open if not claimed yet, turn passes to opponent
         if (this.scratch) {
           this.ballInHand = true;
           this.resetCueBall(this.tx + this.tw / 2, this.ty + this.th * 0.72);
@@ -501,7 +725,7 @@
         // On break, table remains open even if balls are pocketed.
         // After break, first legal numbered ball pocketed determines groups.
         let legalSink = false;
-        if (!this.groups[0]) {
+        if (!this._groupsBeforeShot[0]) {
           if (!isBreak) {
             const firstNumbered = this.pocketedThisShot.find(b => b.id !== 8);
             if (firstNumbered) {
@@ -515,7 +739,7 @@
             legalSink = this.pocketedThisShot.some(b => b.id !== 8);
           }
         } else {
-          legalSink = this.pocketedThisShot.some(b => b.type === this.groups[p]);
+          legalSink = this.pocketedThisShot.some(b => b.type === this._groupsBeforeShot[p]);
         }
 
         // Legal first contact check:
@@ -525,15 +749,20 @@
         let foul = false;
         if (!this.firstContact) {
           foul = true;
-        } else if (!this.groups[p]) {
+        } else if (!this._groupsBeforeShot[p]) {
           if (this.firstContact.id === 8) foul = true;
         } else {
           const hadOwnRemaining = this._ownRemainingBeforeShot > 0;
-          if (hadOwnRemaining && this.firstContact.type !== this.groups[p]) foul = true;
+          if (hadOwnRemaining && this.firstContact.type !== this._groupsBeforeShot[p]) foul = true;
           if (!hadOwnRemaining && this.firstContact.id !== 8) foul = true;
         }
 
         if (foul) {
+          // If a foul occurred, any group claim attempted on this shot is void
+          if (!this._groupsBeforeShot[0]) {
+            this.groups[0] = null;
+            this.groups[1] = null;
+          }
           this.banner('FOUL!', { color: '#ff5d6c' });
           this.ballInHand = true;
           this.resetCueBall(this.tx + this.tw / 2, this.ty + this.th * 0.72);
@@ -590,6 +819,8 @@
           this.turn = opp;
           this.status(`${this.playerName(opp)}: Ball in hand (must hit lowest ball #${lowestTarget}).`);
         } else if (nineSunk) {
+          this.score[p] += this.pocketedThisShot.length;
+          this.updateHUD();
           this.finish({
             winner: p,
             title: `${this.playerName(p)} wins!`,
@@ -597,6 +828,7 @@
           });
           return;
         } else if (this.pocketedThisShot.length > 0) {
+          this.score[p] += this.pocketedThisShot.length;
           this.status(`${this.playerName(p)} pockets ball and continues!`);
         } else {
           this.turn = opp;
@@ -621,7 +853,17 @@
         return `Target: #${this.lowestBallOnTable()}`;
       };
 
+      const scoreFor = i => {
+        if (this.variant === '8ball') {
+          if (!this.groups[i]) return 0;
+          return this.groups[i] === 'solid' ? 7 - solidsLeft : 7 - stripesLeft;
+        }
+        return this.score[i] || 0;
+      };
+
       this.hud({
+        score0: scoreFor(0),
+        score1: scoreFor(1),
         p0sub: subFor(0),
         p1sub: subFor(1),
         turn: this.turn
@@ -630,6 +872,10 @@
 
     prepNext() {
       this.aiming = true;
+      this.cueSpin = { x: 0, y: 0 };
+      this.activeSpin = { x: 0, y: 0 };
+      this.spinModalOpen = false;
+      this.draggingSpin = false;
       if (this.mode === 'local' && this.humanTurn) {
         // Hand off if needed
       }
@@ -749,6 +995,14 @@
       let closestDist = 9999;
       let hitBall = null;
 
+      // Distance to rail boundary
+      let railDist = 600;
+      if (dirX > 0) railDist = Math.min(railDist, (this.maxX - this.cueBall.x) / dirX);
+      if (dirX < 0) railDist = Math.min(railDist, (this.minX - this.cueBall.x) / dirX);
+      if (dirY > 0) railDist = Math.min(railDist, (this.maxY - this.cueBall.y) / dirY);
+      if (dirY < 0) railDist = Math.min(railDist, (this.minY - this.cueBall.y) / dirY);
+      railDist = Math.max(0, railDist);
+
       for (const b of this.balls) {
         if (b.sunk || b.id === 0) continue;
         const toX = b.x - this.cueBall.x;
@@ -760,7 +1014,7 @@
         const r2 = (this.r * 2) * (this.r * 2);
         if (perpDist2 < r2) {
           const hitDist = proj - Math.sqrt(r2 - perpDist2);
-          if (hitDist > 0 && hitDist < closestDist) {
+          if (hitDist > 0 && hitDist < closestDist && hitDist < railDist) {
             closestDist = hitDist;
             hitBall = b;
           }
@@ -793,17 +1047,10 @@
         };
       }
 
-      // No ball hit: ray extends to cushion
-      let dist = 600;
-      if (dirX > 0) dist = Math.min(dist, (this.maxX - this.cueBall.x) / dirX);
-      if (dirX < 0) dist = Math.min(dist, (this.minX - this.cueBall.x) / dirX);
-      if (dirY > 0) dist = Math.min(dist, (this.maxY - this.cueBall.y) / dirY);
-      if (dirY < 0) dist = Math.min(dist, (this.minY - this.cueBall.y) / dirY);
-
       return {
         hit: false,
-        gx: this.cueBall.x + dirX * Math.max(0, dist),
-        gy: this.cueBall.y + dirY * Math.max(0, dist)
+        gx: this.cueBall.x + dirX * railDist,
+        gy: this.cueBall.y + dirY * railDist
       };
     }
 
@@ -938,12 +1185,22 @@
           c.lineTo(ray.targetBall.x + ray.targetDirX * 70, ray.targetBall.y + ray.targetDirY * 70);
           c.stroke();
 
-          // Deflection line of cue ball
-          c.strokeStyle = 'rgba(255, 255, 255, 0.4)';
-          c.lineWidth = 1.5;
+          // Deflection line of cue ball (projected with follow, draw, and english)
+          const spinFwd = this.cueSpin ? this.cueSpin.y * 32 : 0;
+          const spinSide = this.cueSpin ? this.cueSpin.x * 24 : 0;
+          const rayAimX = Math.cos(this.aimAngle);
+          const rayAimY = Math.sin(this.aimAngle);
+          const rayPerpX = -rayAimY;
+          const rayPerpY = rayAimX;
+
+          const defX = ray.cueDirX * 40 + rayAimX * spinFwd + rayPerpX * spinSide;
+          const defY = ray.cueDirY * 40 + rayAimY * spinFwd + rayPerpY * spinSide;
+
+          c.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+          c.lineWidth = 1.8;
           c.beginPath();
           c.moveTo(ray.gx, ray.gy);
-          c.lineTo(ray.gx + ray.cueDirX * 40, ray.gy + ray.cueDirY * 40);
+          c.lineTo(ray.gx + defX, ray.gy + defY);
           c.stroke();
         }
 
@@ -964,11 +1221,17 @@
         U.circle(c, this.cueBall.x, this.cueBall.y, this.r * 2.2);
         c.stroke();
         c.setLineDash([]);
-        U.text(c, 'TAP TO PLACE', this.cueBall.x, this.cueBall.y - 24, { size: 12, color: '#ffd166' });
+        U.text(c, 'DRAG / TAP TO PLACE', this.cueBall.x, this.cueBall.y - 24, { size: 12, color: '#ffd166' });
       }
 
       // 7. Left Power Bar Slider
       this.renderPowerSlider(c);
+
+      // 8. Mini Cue Ball Spin Widget (GamePigeon style)
+      this.renderSpinWidget(c);
+
+      // 9. Expanded Spin Modal (renders on top of everything if open)
+      this.renderSpinModal(c);
     }
 
     renderBall(c, b) {
@@ -992,12 +1255,14 @@
 
       if (type === 'cue') {
         U.ball(c, x, y, r, '#ffffff', { light: '#ffffff', dark: '#d0d4dc' });
-        // Red dot on cue ball rolls across surface with spin
+        // Red dot on cue ball shows applied strike position & 3D roll
         c.save();
         U.circle(c, x, y, r);
         c.clip();
-        c.fillStyle = '#ff4d6d';
-        U.circle(c, x + rollOffX, y + rollOffY, 2.0);
+        c.fillStyle = '#ff2a5f';
+        const spinOffX = (this.cueSpin ? this.cueSpin.x : 0) * (r * 0.55);
+        const spinOffY = -(this.cueSpin ? this.cueSpin.y : 0) * (r * 0.55);
+        U.circle(c, x + rollOffX + spinOffX, y + rollOffY + spinOffY, 2.3);
         c.fill();
         c.restore();
       } else if (type === 'eight') {
@@ -1060,8 +1325,13 @@
       const stickDist = this.r + 10 + pull;
       const stickLen = 220;
 
-      const sx = this.cueBall.x + Math.cos(oppAngle) * stickDist;
-      const sy = this.cueBall.y + Math.sin(oppAngle) * stickDist;
+      // Strike tip offset on cue ball surface matching spin/English
+      const perpAngle = this.aimAngle + Math.PI / 2;
+      const strikeOffX = Math.cos(perpAngle) * (this.cueSpin.x * this.r * 0.6) - Math.cos(this.aimAngle) * (this.cueSpin.y * this.r * 0.6);
+      const strikeOffY = Math.sin(perpAngle) * (this.cueSpin.x * this.r * 0.6) - Math.sin(this.aimAngle) * (this.cueSpin.y * this.r * 0.6);
+
+      const sx = this.cueBall.x + strikeOffX + Math.cos(oppAngle) * stickDist;
+      const sy = this.cueBall.y + strikeOffY + Math.sin(oppAngle) * stickDist;
 
       c.translate(sx, sy);
       c.rotate(oppAngle);
@@ -1138,6 +1408,159 @@
       U.text(c, 'PULL', x + w / 2, top - 36, { size: 10, weight: 900, color: '#a9a3d1' });
       U.text(c, `${pct}%`, x + w / 2, top - 22, { size: 11, weight: 900, color: pct > 75 ? '#ff5d6c' : '#ffd166' });
     }
+
+    /* ---------- Cue Ball Spin Widget & GamePigeon Modal ---------- */
+    renderSpinWidget(c) {
+      const sw = this.spinWidget;
+      c.save();
+      // Outer glow and badge background
+      c.shadowColor = 'rgba(0,0,0,0.55)';
+      c.shadowBlur = 10;
+      c.fillStyle = '#181434';
+      U.circle(c, sw.x, sw.y, sw.r + 3);
+      c.fill();
+      c.strokeStyle = (this.cueSpin.x !== 0 || this.cueSpin.y !== 0) ? '#ffd166' : 'rgba(255,255,255,0.25)';
+      c.lineWidth = 1.6;
+      c.stroke();
+      c.restore();
+
+      // Miniature 3D White Cue Ball
+      const ballGrad = c.createRadialGradient(sw.x - 5, sw.y - 5, 2, sw.x, sw.y, sw.r);
+      ballGrad.addColorStop(0, '#ffffff');
+      ballGrad.addColorStop(0.75, '#e4e7ef');
+      ballGrad.addColorStop(1, '#b4bccb');
+      c.fillStyle = ballGrad;
+      U.circle(c, sw.x, sw.y, sw.r);
+      c.fill();
+
+      // Subtle crosshair
+      c.strokeStyle = 'rgba(0,0,0,0.22)';
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(sw.x - sw.r * 0.7, sw.y); c.lineTo(sw.x + sw.r * 0.7, sw.y);
+      c.moveTo(sw.x, sw.y - sw.r * 0.7); c.lineTo(sw.x, sw.y + sw.r * 0.7);
+      c.stroke();
+
+      // Red chalk strike dot
+      const dotX = sw.x + this.cueSpin.x * (sw.r * 0.68);
+      const dotY = sw.y - this.cueSpin.y * (sw.r * 0.68);
+      c.fillStyle = '#ff2a5f';
+      U.circle(c, dotX, dotY, 3.6);
+      c.fill();
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 1;
+      c.stroke();
+
+      // Title & Tap prompt below
+      U.text(c, 'SPIN', sw.x, sw.y + sw.r + 11, { size: 9, weight: 900, color: '#ffd166', shadow: false });
+    }
+
+    renderSpinModal(c) {
+      if (!this.spinModalOpen) return;
+
+      // Dark translucent backdrop
+      c.fillStyle = 'rgba(10, 8, 25, 0.88)';
+      c.fillRect(0, 0, this.W, this.H);
+
+      const cx = this.W / 2;
+      const cy = 350;
+      const modalR = 75;
+
+      // Modal container card
+      c.save();
+      c.shadowColor = 'rgba(0,0,0,0.7)';
+      c.shadowBlur = 32;
+      c.fillStyle = '#171333';
+      U.rr(c, 24, 140, this.W - 48, 435, 24);
+      c.fill();
+      c.strokeStyle = 'rgba(255, 209, 102, 0.4)';
+      c.lineWidth = 2;
+      c.stroke();
+      c.restore();
+
+      // Header title & info
+      U.text(c, 'CUE BALL ENGLISH & SPIN', cx, 178, { size: 16, weight: 900, color: '#ffd166' });
+      U.text(c, 'Drag or tap red dot to set follow, draw & side spin', cx, 200, { size: 11, color: '#a9a3d1' });
+
+      // Labels around the large ball
+      U.text(c, '▲ TOP / FOLLOW', cx, cy - modalR - 16, { size: 11, weight: 900, color: '#3ee0b0' });
+      U.text(c, '▼ BACK / DRAW', cx, cy + modalR + 18, { size: 11, weight: 900, color: '#ff5d6c' });
+      U.text(c, '◄ LEFT', cx - modalR - 28, cy, { size: 11, weight: 900, color: '#4cc9f0' });
+      U.text(c, 'RIGHT ►', cx + modalR + 32, cy, { size: 11, weight: 900, color: '#4cc9f0' });
+
+      // Large 3D Cue Ball
+      c.save();
+      c.shadowColor = 'rgba(0,0,0,0.45)';
+      c.shadowBlur = 20;
+      const bg = c.createRadialGradient(cx - 20, cy - 20, 10, cx, cy, modalR);
+      bg.addColorStop(0, '#ffffff');
+      bg.addColorStop(0.7, '#e4e7ef');
+      bg.addColorStop(1, '#b0b7c7');
+      c.fillStyle = bg;
+      U.circle(c, cx, cy, modalR);
+      c.fill();
+      c.strokeStyle = '#2b2a3a';
+      c.lineWidth = 3;
+      c.stroke();
+      c.restore();
+
+      // Concentric guide circles
+      c.strokeStyle = 'rgba(0,0,0,0.12)';
+      c.lineWidth = 1;
+      U.circle(c, cx, cy, modalR * 0.35); c.stroke();
+      U.circle(c, cx, cy, modalR * 0.70); c.stroke();
+
+      // Crosshairs
+      c.strokeStyle = 'rgba(0,0,0,0.22)';
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(cx - modalR * 0.88, cy); c.lineTo(cx + modalR * 0.88, cy);
+      c.moveTo(cx, cy - modalR * 0.88); c.lineTo(cx, cy + modalR * 0.88);
+      c.stroke();
+
+      // Red strike indicator dot
+      const sx = cx + this.cueSpin.x * (modalR * 0.75);
+      const sy = cy - this.cueSpin.y * (modalR * 0.75);
+
+      c.save();
+      c.shadowColor = '#ff2a5f';
+      c.shadowBlur = 14;
+      c.fillStyle = '#ff2a5f';
+      U.circle(c, sx, sy, 11);
+      c.fill();
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 2.5;
+      c.stroke();
+      c.restore();
+
+      // Spin readouts
+      const spinDesc = [];
+      if (this.cueSpin.y > 0.1) spinDesc.push(`Top ${Math.round(this.cueSpin.y * 100)}%`);
+      else if (this.cueSpin.y < -0.1) spinDesc.push(`Back ${Math.round(Math.abs(this.cueSpin.y) * 100)}%`);
+      if (this.cueSpin.x > 0.1) spinDesc.push(`Right ${Math.round(this.cueSpin.x * 100)}%`);
+      else if (this.cueSpin.x < -0.1) spinDesc.push(`Left ${Math.round(Math.abs(this.cueSpin.x) * 100)}%`);
+      const statusText = spinDesc.length ? spinDesc.join(' · ') : 'Center Strike (No Spin)';
+      U.text(c, statusText, cx, cy + modalR + 40, { size: 12, weight: 800, color: '#ffd166' });
+
+      // Buttons: Reset & Done
+      // Reset button: [cx - 110, cy + 95, 100, 36]
+      c.fillStyle = 'rgba(255,255,255,0.1)';
+      U.rr(c, cx - 110, cy + 95, 100, 36, 12);
+      c.fill();
+      c.strokeStyle = 'rgba(255,255,255,0.2)';
+      c.lineWidth = 1.5;
+      c.stroke();
+      U.text(c, 'RESET', cx - 60, cy + 113, { size: 12, weight: 800, color: '#fff' });
+
+      // Done button: [cx + 10, cy + 95, 100, 36]
+      const doneGrad = c.createLinearGradient(cx + 10, 0, cx + 110, 0);
+      doneGrad.addColorStop(0, '#3ee0b0');
+      doneGrad.addColorStop(1, '#2ec4b6');
+      c.fillStyle = doneGrad;
+      U.rr(c, cx + 10, cy + 95, 100, 36, 12);
+      c.fill();
+      U.text(c, 'DONE ✓', cx + 60, cy + 113, { size: 12, weight: 900, color: '#09211b' });
+    }
   }
 
   // 8-Ball Pool
@@ -1150,6 +1573,7 @@
     desc: 'Pocket all solids or stripes, call your shots, and sink the 8-ball to win.',
     rules: [
       'Drag to aim your cue stick with ghost-ball guidelines.',
+      'Tap the SPIN cue ball button (top right) to set topspin (follow), backspin (draw), and side English.',
       'Pull back the power slider on the left to set shot power and shoot.',
       'First player to pocket an object ball claims Solids (1-7) or Stripes (9-15).',
       'Clear your full group before pocketing the 8-ball to win.',
@@ -1168,6 +1592,7 @@
     desc: 'Strike the lowest numbered ball first on every shot. Legally pocket the 9-ball to win!',
     rules: [
       'Drag to aim with precise ghost-ball cue projection.',
+      'Tap the SPIN cue ball button (top right) to control topspin, backspin & side English.',
       'Pull back the left slider to control power and strike.',
       'Always hit the lowest numbered ball remaining on the table first.',
       'Any legal shot that pockets the 9-ball (including combination shots) wins the match immediately!',
