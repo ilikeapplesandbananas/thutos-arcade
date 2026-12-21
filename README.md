@@ -1,10 +1,10 @@
 ﻿# Thuto's Arcade
 
-> **A modern browser arcade packed with GamePigeon-style party games, real-time physics, local Pass & Play rematches, and hardened client-side architecture.**
+> **A smartphone-first browser arcade packed with GamePigeon-style party games, real-time physics, local player profiles with saved scores & match history, and hardened client-side architecture.**
 
 [![Live Demo](https://img.shields.io/badge/demo-online-brightgreen.svg)](https://ilikeapplesandbananas.github.io/thutos-arcade/)
 [![UI](https://img.shields.io/badge/UI-React_19_+_Tailwind_v4-5145e7.svg)](src/App.tsx)
-[![Engine](https://img.shields.io/badge/Engine-Canvas_2D_ES6-ffd166.svg)](js/core/engine.js)
+[![Database](https://img.shields.io/badge/Database-IndexedDB_Multi--Profile-4c40c6.svg)](src/db.ts)
 [![Security](https://img.shields.io/badge/Security-CSP_+_Zero_innerHTML-3ee0b0.svg)](SECURITY.md)
 
 ---
@@ -13,7 +13,10 @@
 
 **Thuto's Arcade** is a browser recreation of classic iMessage (GamePigeon) party games. The lobby and match chrome are built with **React 19, TypeScript, and Tailwind CSS v4**, paired with modular **Canvas 2D** physics engines, synthesized Web Audio, and a lazy-loaded **125,000+ word** dictionary.
 
-Play against a 3-tier CPU (**Easy**, **Medium**, **Hard**) or pass your device for head-to-head **Pass & Play** rematches — with no accounts, no downloads, and no tracking.
+### Highlights
+- **Built-in Player Database (IndexedDB)**: Zero backend setup required. Every visitor can create their own named profile with a custom avatar color, track personal high scores across all 11 games, view match history & win streaks, switch/add players sharing the same device, and **export/import JSON backups** safely.
+- **Smartphone-First Gameplay**: Full-viewport `100dvh` mobile match layout with a compact single-row header, no page scrolling during gameplay, 2-column responsive game cards, horizontally scrollable category chips, safe-area inset padding, and 16px mobile inputs to prevent iOS Safari auto-zoom.
+- **CPU & Pass & Play**: Play against a 3-tier CPU (**Easy**, **Medium**, **Hard**) or pass your device with one-tap saved-profile quick selection for Player 2.
 
 ---
 
@@ -68,8 +71,7 @@ Then open `http://localhost:8080`.
 See [`SECURITY.md`](SECURITY.md) for full details:
 - Strict Content Security Policy (`script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `upgrade-insecure-requests`).
 - Zero `innerHTML` / `eval` / `new Function` / `dangerouslySetInnerHTML`, enforced automatically by [`scripts/check-engine.mjs`](scripts/check-engine.mjs).
-- Sanitized `localStorage` persistence and React `ErrorBoundary` recovery around both the app shell and active game rooms.
-- Hardened Web Audio gain/frequency clamping and guarded dictionary loading / teardown across all word games.
+- Sanitized IndexedDB storage, validated JSON backup import (2 MB cap, whitelisted game IDs, prototype-pollution protection, score clamping), and React `ErrorBoundary` recovery.
 - Automated GitHub Actions CI workflow (`.github/workflows/ci.yml`).
 
 ---

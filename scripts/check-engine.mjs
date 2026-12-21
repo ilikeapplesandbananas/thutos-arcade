@@ -57,12 +57,12 @@ for (const file of scanFiles) {
   })
 }
 
-// 3. Verify all game IDs declared in src/App.tsx match registrations in js/games/*.js
-const appPath = path.join(root, 'src', 'App.tsx')
-const appSrc = fs.readFileSync(appPath, 'utf8')
-const gamesBlockMatch = appSrc.match(/const games = \[([\s\S]*?)\] as const/)
+// 3. Verify all game IDs declared in src/games.ts match registrations in js/games/*.js
+const gamesPath = path.join(root, 'src', 'games.ts')
+const gamesSrc = fs.readFileSync(gamesPath, 'utf8')
+const gamesBlockMatch = gamesSrc.match(/export const games = \[([\s\S]*?)\] as const/)
 if (!gamesBlockMatch) {
-  errors.push('Could not locate `const games = [...] as const` in src/App.tsx')
+  errors.push('Could not locate `export const games = [...] as const` in src/games.ts')
 } else {
   const uiIds = [...gamesBlockMatch[1].matchAll(/\bid:\s*'([^']+)'/g)].map(m => m[1])
   const engineIds = new Set()
@@ -73,13 +73,13 @@ if (!gamesBlockMatch) {
     }
   }
   for (const id of uiIds) {
-    if (!engineIds.has(id)) errors.push(`Game ID "${id}" in src/App.tsx is not registered in js/games/`)
+    if (!engineIds.has(id)) errors.push(`Game ID "${id}" in src/games.ts is not registered in js/games/`)
   }
   for (const id of engineIds) {
-    if (!uiIds.includes(id)) errors.push(`Game ID "${id}" registered in js/games/ is missing from src/App.tsx`)
+    if (!uiIds.includes(id)) errors.push(`Game ID "${id}" registered in js/games/ is missing from src/games.ts`)
   }
   if (uiIds.length !== 11) {
-    errors.push(`Expected 11 games in src/App.tsx, found ${uiIds.length}`)
+    errors.push(`Expected 11 games in src/games.ts, found ${uiIds.length}`)
   }
 }
 
